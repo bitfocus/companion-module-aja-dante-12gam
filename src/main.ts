@@ -115,7 +115,10 @@ export default class AjaDante12GAM extends InstanceBase<ModuleTypes> implements 
 						}
 						return response
 					})
-					.catch((error) => this.handleError(error))
+					.catch((error) => {
+						// Cancelled by teardown, a config change or the caller: not a device fault
+						if (!requestSignal?.aborted) this.handleError(error)
+					})
 			},
 			{ signal: this.combineSignal(signal), priority: 1 },
 		)
@@ -137,7 +140,10 @@ export default class AjaDante12GAM extends InstanceBase<ModuleTypes> implements 
 						}
 						return response
 					})
-					.catch((error) => this.handleError(error))
+					.catch((error) => {
+						// Cancelled by teardown, a config change or the caller: not a device fault
+						if (!requestSignal?.aborted) this.handleError(error)
+					})
 			},
 			{ signal: this.combineSignal(signal), priority: 2 },
 		)
@@ -172,116 +178,47 @@ export default class AjaDante12GAM extends InstanceBase<ModuleTypes> implements 
 		}, this.config.pollInterval)
 	}
 
+	/** The endpoints each poll reads, in order, and where each response goes */
+	readonly #polls: ReadonlyArray<readonly [API_CALLS, (data: AxiosResponse['data']) => void]> = [
+		[API_CALLS.StatusSystem, (data) => (this.#device.systemStatus = data)],
+		[API_CALLS.Status, (data) => (this.#device.status = data)],
+		[API_CALLS.BuildInfo, (data) => (this.#device.buildInfo = data)],
+		[
+			API_CALLS.Alarm,
+			(data) => {
+				this.#device.alarms = data
+				if (this.#device.alarms.length > 0) this.log('warn', JSON.stringify(this.#device.alarms))
+			},
+		],
+		[API_CALLS.Config, (data) => (this.#device.systemConfig = data)],
+		[API_CALLS.ControlSdi, (data) => (this.#device.sdiControl = data)],
+		[API_CALLS.ControlSfp, (data) => (this.#device.sfpControl = data)],
+		[API_CALLS.StatusSdi, (data) => (this.#device.sdiStatus = data)],
+		[API_CALLS.StatusSfp, (data) => (this.#device.sfpStatus = data)],
+		[API_CALLS.StatusDante, (data) => (this.#device.danteStatus = data)],
+		[API_CALLS.StatusEnvironment, (data) => (this.#device.environmentStatus = data)],
+		[API_CALLS.Discovers, (data) => (this.#device.discovers = data)],
+		[API_CALLS.Devices, (data) => (this.#device.netDevices = data)],
+	]
+
 	async pollDevice(): Promise<void> {
-		if (this.#queue.size < 20) {
+		if (this.#queue.size >= 20) return
+		// configUpdated and destroy abort this controller. A poll they interrupt stops here, rather than reporting its
+		// cancelled requests as device errors and sending the rest. Since p-queue 10, the requests destroy clears from the
+		// queue reject too, where on 9.x they never settled.
+		const { signal } = this.#controller
+		for (const [path, apply] of this.#polls) {
 			try {
-				const response = await this.clientGet(API_CALLS.StatusSystem)
-				if (response && response.data) {
-					this.#device.systemStatus = response.data
-				}
+				const response = await this.clientGet(path)
+				if (signal.aborted) return
+				if (response && response.data) apply(response.data)
 			} catch (err) {
+				if (signal.aborted) return
 				this.handleError(err)
 			}
-			try {
-				const response = await this.clientGet(API_CALLS.Status)
-				if (response && response.data) {
-					this.#device.status = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.BuildInfo)
-				if (response && response.data) {
-					this.#device.buildInfo = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.Alarm)
-				if (response && response.data) {
-					this.#device.alarms = response.data
-					if (this.#device.alarms.length > 0) this.log('warn', JSON.stringify(this.#device.alarms))
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.Config)
-				if (response && response.data) {
-					this.#device.systemConfig = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.ControlSdi)
-				if (response && response.data) {
-					this.#device.sdiControl = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.ControlSfp)
-				if (response && response.data) {
-					this.#device.sfpControl = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.StatusSdi)
-				if (response && response.data) {
-					this.#device.sdiStatus = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.StatusSfp)
-				if (response && response.data) {
-					this.#device.sfpStatus = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.StatusDante)
-				if (response && response.data) {
-					this.#device.danteStatus = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.StatusEnvironment)
-				if (response && response.data) {
-					this.#device.environmentStatus = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.Discovers)
-				if (response && response.data) {
-					this.#device.discovers = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			try {
-				const response = await this.clientGet(API_CALLS.Devices)
-				if (response && response.data) {
-					this.#device.netDevices = response.data
-				}
-			} catch (err) {
-				this.handleError(err)
-			}
-			this.checkAllFeedbacks()
-			this.updateVariableValues()
 		}
+		this.checkAllFeedbacks()
+		this.updateVariableValues()
 	}
 
 	// Return config fields for web config
